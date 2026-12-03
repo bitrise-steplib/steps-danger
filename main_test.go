@@ -8,6 +8,175 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type fakeEnvRepository map[string]string
+
+func (r fakeEnvRepository) Get(key string) string { return r[key] }
+
+func (r fakeEnvRepository) Set(key, value string) error {
+	r[key] = value
+	return nil
+}
+
+func (r fakeEnvRepository) Unset(key string) error {
+	delete(r, key)
+	return nil
+}
+
+func (r fakeEnvRepository) List() []string {
+	var envs []string
+	for key, value := range r {
+		envs = append(envs, key+"="+value)
+	}
+	return envs
+}
+
+func Test_parseConfig(t *testing.T) {
+	const repositoryURL = "https://github.com/bitrise-io/sample-apps-ios-simple-objc.git"
+
+	tests := []struct {
+		name    string
+		envs    fakeEnvRepository
+		want    Config
+		wantErr string
+	}{
+		{
+			name: "GitHub token",
+			envs: fakeEnvRepository{"repository_url": repositoryURL, "github_api_token": "gh-token"},
+			want: Config{RepositoryURL: repositoryURL, GithubAPIToken: "gh-token"},
+		},
+		{
+			name: "GitLab token",
+			envs: fakeEnvRepository{"repository_url": repositoryURL, "gitlab_api_token": "gl-token"},
+			want: Config{RepositoryURL: repositoryURL, GitlabAPIToken: "gl-token"},
+		},
+		{
+			name: "GitHub Enterprise",
+			envs: fakeEnvRepository{
+				"repository_url":      repositoryURL,
+				"github_api_token":    "gh-token",
+				"github_host":         "git.corp.com",
+				"github_api_base_url": "https://git.corp.com/api/v3",
+			},
+			want: Config{
+				RepositoryURL:    repositoryURL,
+				GithubAPIToken:   "gh-token",
+				GithubHost:       "git.corp.com",
+				GithubAPIBaseURL: "https://git.corp.com/api/v3",
+			},
+		},
+		{
+			name:    "missing repository URL",
+			envs:    fakeEnvRepository{"github_api_token": "gh-token"},
+			wantErr: "issue with input",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseConfig(tt.envs)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_validateInputs(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr string
+	}{
+		{
+			name: "GitHub token",
+			cfg:  Config{GithubAPIToken: "gh-token"},
+		},
+		{
+			name: "GitLab token",
+			cfg:  Config{GitlabAPIToken: "gl-token"},
+		},
+		{
+			name: "GitHub Enterprise",
+			cfg:  Config{GithubAPIToken: "gh-token", GithubHost: "git.corp.com", GithubAPIBaseURL: "https://git.corp.com/api/v3"},
+		},
+		{
+			name:    "no API token",
+			cfg:     Config{},
+			wantErr: "none of the API tokens have been set",
+		},
+		{
+			name:    "GitHub Enterprise host without API base URL",
+			cfg:     Config{GithubAPIToken: "gh-token", GithubHost: "git.corp.com"},
+			wantErr: "set both of the github_host and the github_api_base_url",
+		},
+		{
+			name:    "GitLab API base URL without host",
+			cfg:     Config{GitlabAPIToken: "gl-token", GitlabAPIBaseURL: "https://gitlab.corp.com/api/v4"},
+			wantErr: "set both of the gitlab_host and the gitlab_api_base_url",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateInputs(tt.cfg)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func Test_dangerEnvs(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+		want map[string]string
+	}{
+		{
+			name: "GitHub token is passed to danger",
+			cfg:  Config{RepositoryURL: "github.com/bitrise-io/repo.git", GithubAPIToken: "gh-token"},
+			want: map[string]string{
+				"GIT_REPOSITORY_URL":      "github.com/bitrise-io/repo.git",
+				"DANGER_GITHUB_API_TOKEN": "gh-token",
+			},
+		},
+		{
+			name: "every input is passed to danger",
+			cfg: Config{
+				RepositoryURL:    "github.com/bitrise-io/repo.git",
+				GithubAPIToken:   "gh-token",
+				GithubHost:       "git.corp.com",
+				GithubAPIBaseURL: "https://git.corp.com/api/v3",
+				GitlabAPIToken:   "gl-token",
+				GitlabHost:       "gitlab.corp.com",
+				GitlabAPIBaseURL: "https://gitlab.corp.com/api/v4",
+			},
+			want: map[string]string{
+				"GIT_REPOSITORY_URL":         "github.com/bitrise-io/repo.git",
+				"DANGER_GITHUB_API_TOKEN":    "gh-token",
+				"DANGER_GITHUB_HOST":         "git.corp.com",
+				"DANGER_GITHUB_API_BASE_URL": "https://git.corp.com/api/v3",
+				"DANGER_GITLAB_API_TOKEN":    "gl-token",
+				"DANGER_GITLAB_HOST":         "gitlab.corp.com",
+				"DANGER_GITLAB_API_BASE_URL": "https://gitlab.corp.com/api/v4",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, dangerEnvs(tt.cfg))
+		})
+	}
+}
+
 func Test_ShouldTrimScheme(t *testing.T) {
 	scenarios := []struct {
 		input    string

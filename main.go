@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -30,21 +31,52 @@ type Config struct {
 	GitlabAPIBaseURL string          `env:"gitlab_api_base_url"`
 }
 
-func validateInputs(cfg Config) {
+func parseConfig(envRepository env.Repository) (Config, error) {
+	var cfg Config
+	if err := stepconf.NewInputParser(envRepository).Parse(&cfg); err != nil {
+		return Config{}, fmt.Errorf("issue with input: %w", err)
+	}
+
+	return cfg, nil
+}
+
+func validateInputs(cfg Config) error {
 	if cfg.GithubAPIToken == "" && cfg.GitlabAPIToken == "" {
-		failf("None of the API tokens have been set.  If you want to use GitHub you need to set github_api_token. If you want to use GitLab you need to set gitlab_api_token")
+		return fmt.Errorf("none of the API tokens have been set. If you want to use GitHub you need to set github_api_token. If you want to use GitLab you need to set gitlab_api_token")
 	}
 
 	// GitHub enterprise
 	if (cfg.GithubHost != "" || cfg.GithubAPIBaseURL != "") && (cfg.GithubHost == "" || cfg.GithubAPIBaseURL == "") {
-		failf("If you want to use GitHub Enterprise you need to set both of the github_host and the github_api_base_url")
+		return fmt.Errorf("if you want to use GitHub Enterprise you need to set both of the github_host and the github_api_base_url")
 	}
 
 	// GitLab enterprise
 	if (cfg.GitlabHost != "" || cfg.GitlabAPIBaseURL != "") && (cfg.GitlabHost == "" || cfg.GitlabAPIBaseURL == "") {
-		failf("If you want to use GitLab Enterprise you need to set both of the gitlab_host and the gitlab_api_base_url")
+		return fmt.Errorf("if you want to use GitLab Enterprise you need to set both of the gitlab_host and the gitlab_api_base_url")
 	}
 
+	return nil
+}
+
+// dangerEnvs maps the config to the env vars danger reads. Empty values are left out, so they don't
+// override anything already set in the environment.
+func dangerEnvs(cfg Config) map[string]string {
+	envs := map[string]string{}
+	for key, value := range map[string]string{
+		"GIT_REPOSITORY_URL":         cfg.RepositoryURL,
+		"DANGER_GITHUB_API_TOKEN":    string(cfg.GithubAPIToken),
+		"DANGER_GITHUB_HOST":         cfg.GithubHost,
+		"DANGER_GITHUB_API_BASE_URL": cfg.GithubAPIBaseURL,
+		"DANGER_GITLAB_API_TOKEN":    string(cfg.GitlabAPIToken),
+		"DANGER_GITLAB_HOST":         cfg.GitlabHost,
+		"DANGER_GITLAB_API_BASE_URL": cfg.GitlabAPIBaseURL,
+	} {
+		if value != "" {
+			envs[key] = value
+		}
+	}
+
+	return envs
 }
 
 func failf(format string, v ...interface{}) {
@@ -82,9 +114,9 @@ func getBundlerVersion(searchDir string) (ruby.Version, error) {
 func main() {
 	envRepository := env.NewRepository()
 
-	var cfg Config
-	if err := stepconf.NewInputParser(envRepository).Parse(&cfg); err != nil {
-		failf("Issue with input: %s", err)
+	cfg, err := parseConfig(envRepository)
+	if err != nil {
+		failf("%s", err)
 	}
 
 	cmdFactory := command.NewFactory(envRepository)
@@ -101,23 +133,15 @@ func main() {
 	stepconf.Print(cfg)
 	logger.Println()
 
-	validateInputs(cfg)
+	if err := validateInputs(cfg); err != nil {
+		failf("%s", err)
+	}
 
 	//
 	// Set local envs for the step
-	for key, value := range map[string]string{
-		"GIT_REPOSITORY_URL":         cfg.RepositoryURL,
-		"DANGER_GITHUB_API_TOKEN":    string(cfg.GithubAPIToken),
-		"DANGER_GITHUB_HOST":         cfg.GithubHost,
-		"DANGER_GITHUB_API_BASE_URL": cfg.GithubAPIBaseURL,
-		"DANGER_GITLAB_API_TOKEN":    string(cfg.GitlabAPIToken),
-		"DANGER_GITLAB_HOST":         cfg.GitlabHost,
-		"DANGER_GITLAB_API_BASE_URL": cfg.GitlabAPIBaseURL,
-	} {
-		if value != "" {
-			if err := os.Setenv(key, value); err != nil {
-				failf("Failed to set env %s: %s", key, err)
-			}
+	for key, value := range dangerEnvs(cfg) {
+		if err := os.Setenv(key, value); err != nil {
+			failf("Failed to set env %s: %s", key, err)
 		}
 	}
 
