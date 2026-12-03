@@ -31,7 +31,6 @@ type Config struct {
 	GitlabAPIBaseURL string          `env:"gitlab_api_base_url"`
 }
 
-// parseConfig reads the Step inputs from envRepository.
 func parseConfig(envRepository env.Repository) (Config, error) {
 	var cfg Config
 	if err := stepconf.NewInputParser(envRepository).Parse(&cfg); err != nil {
@@ -43,17 +42,17 @@ func parseConfig(envRepository env.Repository) (Config, error) {
 
 func validateInputs(cfg Config) error {
 	if cfg.GithubAPIToken == "" && cfg.GitlabAPIToken == "" {
-		return errors.New("none of the API tokens have been set. If you want to use GitHub you need to set github_api_token. If you want to use GitLab you need to set gitlab_api_token")
+		return fmt.Errorf("none of the API tokens have been set. If you want to use GitHub you need to set github_api_token. If you want to use GitLab you need to set gitlab_api_token")
 	}
 
 	// GitHub enterprise
 	if (cfg.GithubHost != "" || cfg.GithubAPIBaseURL != "") && (cfg.GithubHost == "" || cfg.GithubAPIBaseURL == "") {
-		return errors.New("if you want to use GitHub Enterprise you need to set both of the github_host and the github_api_base_url")
+		return fmt.Errorf("if you want to use GitHub Enterprise you need to set both of the github_host and the github_api_base_url")
 	}
 
 	// GitLab enterprise
 	if (cfg.GitlabHost != "" || cfg.GitlabAPIBaseURL != "") && (cfg.GitlabHost == "" || cfg.GitlabAPIBaseURL == "") {
-		return errors.New("if you want to use GitLab Enterprise you need to set both of the gitlab_host and the gitlab_api_base_url")
+		return fmt.Errorf("if you want to use GitLab Enterprise you need to set both of the gitlab_host and the gitlab_api_base_url")
 	}
 
 	return nil

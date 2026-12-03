@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeEnvRepository is an env.Repository backed by a map, standing in for the process environment.
 type fakeEnvRepository map[string]string
 
 func (r fakeEnvRepository) Get(key string) string { return r[key] }
